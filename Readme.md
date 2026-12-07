@@ -109,20 +109,22 @@ Resolve and record decisions as ADRs before they shape implementation: LLM provi
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
 - Node.js 22.12 or newer and npm
 
-### Start local dependencies
+### Start local services
 
 From the repository root in PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
-docker compose --env-file .env up -d postgres redis
+docker compose --env-file .env up -d postgres redis pgadmin
 uv sync --project backend --extra dev
 Push-Location apps/web
 npm install --no-audit --no-fund
 Pop-Location
 ```
 
-Or run `./scripts/setup.ps1` to perform those setup steps. The script keeps an existing `.env` file and uses the local-only credentials from `.env.example` only when creating a new one. The first dependency install creates `backend/uv.lock` and `apps/web/package-lock.json`; commit those generated lockfiles to pin the resolved dependency versions.
+Or run `./scripts/setup.ps1` to perform those setup steps. It starts PostgreSQL, Redis, and pgAdmin. The script keeps an existing `.env` file and uses the local-only credentials from `.env.example` only when creating a new one. The first dependency install creates `backend/uv.lock` and `apps/web/package-lock.json`; commit those generated lockfiles to pin the resolved dependency versions.
+
+Open pgAdmin at `http://127.0.0.1:5050`. Sign in with `PGADMIN_DEFAULT_EMAIL` and `PGADMIN_DEFAULT_PASSWORD` from `.env` (defaults: `admin@supportflow.dev` and `supportflow_admin_dev`). The `SupportFlow Local` database connection is preloaded; when prompted for the database password, use `POSTGRES_PASSWORD` from `.env` (default: `supportflow_dev`).
 
 Start the API in one terminal:
 
@@ -137,9 +139,9 @@ Set-Location apps/web
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The starter page checks the API at `/api/v1/health`; the API docs are at `http://127.0.0.1:8000/docs`. Apply database migrations with `& .\backend\.venv\Scripts\alembic.exe upgrade head` after local dependencies are running. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
+Open `http://127.0.0.1:5173`. The starter page checks the API at `/api/v1/health`; the API docs are at `http://127.0.0.1:8000/docs`. Apply database migrations from the backend directory with `Set-Location backend; .\.venv\Scripts\alembic.exe upgrade head` after local dependencies are running. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
 
-The current starter does not yet implement authentication, tenant isolation, product tables, ingestion, agent tools, customer chat, or refund approvals. Those remain planned roadmap work. No LLM provider key is required for this shell.
+The local Compose defaults publish PostgreSQL on `127.0.0.1:15432` and Redis on `127.0.0.1:16379`; adjust `.env` if those ports are occupied. The current starter does not yet implement authentication, tenant isolation, product tables, ingestion, agent tools, customer chat, or refund approvals. Those remain planned roadmap work. No LLM provider key is required for this shell.
 
 ## Source of truth
 

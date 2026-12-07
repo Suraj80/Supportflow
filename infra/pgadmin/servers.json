@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "SupportFlow Local",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "supportflow",
+      "Username": "supportflow",
+      "SSLMode": "prefer"
+    }
+  }
+}

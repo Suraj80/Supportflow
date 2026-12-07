@@ -26,12 +26,12 @@ if (-not (Test-Path ".env")) {
 }
 
 if (Get-Command docker -ErrorAction SilentlyContinue) {
-    docker compose --env-file .env up -d postgres redis
+    docker compose --env-file .env up -d postgres redis pgadmin
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning "Docker Compose could not start PostgreSQL and Redis. Application packages will still be installed."
+        Write-Warning "Docker Compose could not start PostgreSQL, Redis, and pgAdmin. Application packages will still be installed."
     }
 } else {
-    Write-Warning "Docker is unavailable. Application packages will still be installed; PostgreSQL and Redis remain unstarted."
+    Write-Warning "Docker is unavailable. Application packages will still be installed; PostgreSQL, Redis, and pgAdmin remain unstarted."
 }
 
 & $uvCommand sync --project backend --extra dev
