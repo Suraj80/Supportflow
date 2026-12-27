@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,8 +15,24 @@ class Settings(BaseSettings):
 
     app_name: str = "SupportFlow API"
     app_env: str = "development"
-    database_url: str = "postgresql+asyncpg://supportflow:supportflow_dev@localhost:15432/supportflow"
+    database_url: str = (
+        "postgresql+asyncpg://supportflow:supportflow_dev@localhost:15432/supportflow"
+    )
+    app_database_url: str = (
+        "postgresql+asyncpg://supportflow_app:supportflow_app_dev@localhost:15432/supportflow"
+    )
+    app_db_password: str = "supportflow_app_dev"
+    jwt_secret: str = "local-only-change-before-deployment"
     redis_url: str = "redis://localhost:16379/0"
+
+    @model_validator(mode="after")
+    def require_nonlocal_secret(self) -> "Settings":
+        if (
+            self.app_env != "development"
+            and self.jwt_secret == "local-only-change-before-deployment"
+        ):
+            raise ValueError("Set JWT_SECRET outside local development")
+        return self
 
 
 @lru_cache

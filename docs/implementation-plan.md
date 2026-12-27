@@ -1,6 +1,6 @@
 # SupportFlow v2 implementation plan
 
-This plan translates the proposed PRD into an initial repo layout and vertical delivery sequence. Time ranges are the PRD's part-time estimates, not commitments. The initial setup creates directories only; phase deliverables below remain planned until implemented and measured.
+This plan translates the proposed PRD into a repo layout and vertical delivery sequence. Time ranges are the PRD's part-time estimates, not commitments. The identity and tenancy foundation of phase 1 is implemented: organization registration, login and refresh, a tenant-scoped route, RLS, and integration tests. Streaming chat and a deployed model reply remain in phase 1.
 
 ## Delivery principles
 

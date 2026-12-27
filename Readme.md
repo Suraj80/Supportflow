@@ -2,7 +2,7 @@
 
 SupportFlow v2 is a proposed multi-tenant AI support system for e-commerce merchants. A single tool-using agent answers policy questions from merchant documents with citations, looks up authenticated customers' orders, and can request refunds. A refund is never executed by the model: it pauses for a human reviewer, then resumes through an idempotent workflow that must execute the side effect exactly once.
 
-This repository contains the initial runnable project shell and implementation plan: a FastAPI health API, a React/Vite starter page, database configuration and a starter migration, and local PostgreSQL/Redis services. Product workflows are not implemented yet. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
+This repository contains a FastAPI API with organization registration, login, refresh-token rotation, a tenant-scoped organization endpoint, PostgreSQL RLS, and integration tests. It also has a React/Vite starter page and local PostgreSQL/Redis services. Customer chat, knowledge retrieval, agent tools, and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
 
 ## Product goals
 
@@ -69,7 +69,7 @@ evals/                     Labeled datasets, run results, and published reports
 docs/                      Architecture, ADRs, security, and operations guidance
 infra/                     Docker assets and deployment infrastructure
 scripts/                   Local development and maintenance helpers
-.github/workflows/         Initial backend lint and frontend build CI
+.github/workflows/         Backend lint/tests and frontend build CI
 ```
 
 The `.gitkeep` files preserve planned directories whose implementation belongs to later slices.
@@ -114,15 +114,18 @@ Resolve and record decisions as ADRs before they shape implementation: LLM provi
 From the repository root in PowerShell:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 docker compose --env-file .env up -d postgres redis pgadmin
 uv sync --project backend --extra dev
 Push-Location apps/web
 npm install --no-audit --no-fund
 Pop-Location
+.\scripts\bootstrap-db.ps1
 ```
 
-Or run `./scripts/setup.ps1` to perform those setup steps. It starts PostgreSQL, Redis, and pgAdmin. The script keeps an existing `.env` file and uses the local-only credentials from `.env.example` only when creating a new one. The first dependency install creates `backend/uv.lock` and `apps/web/package-lock.json`; commit those generated lockfiles to pin the resolved dependency versions.
+Or run `./scripts/setup.ps1` to perform those setup steps. It starts PostgreSQL, Redis, and pgAdmin, installs dependencies, creates the restricted `supportflow_app` role, and applies migrations. The script keeps an existing `.env` file and uses the local-only credentials from `.env.example` only when creating a new one. The lockfiles are committed to pin resolved dependencies.
+
+The API uses `APP_DATABASE_URL` as the restricted role; Alembic and the role bootstrap use `DATABASE_URL` as the database owner. `APP_DB_PASSWORD` must match the password in `APP_DATABASE_URL`. Existing local `.env` files without these keys use the defaults in `.env.example`. Set a unique `JWT_SECRET` before using a non-local environment; the included value is for local development only.
 
 Open pgAdmin at `http://127.0.0.1:5050`. Sign in with `PGADMIN_DEFAULT_EMAIL` and `PGADMIN_DEFAULT_PASSWORD` from `.env` (defaults: `admin@supportflow.dev` and `supportflow_admin_dev`). The `SupportFlow Local` database connection is preloaded; when prompted for the database password, use `POSTGRES_PASSWORD` from `.env` (default: `supportflow_dev`).
 
@@ -139,9 +142,38 @@ Set-Location apps/web
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The starter page checks the API at `/api/v1/health`; the API docs are at `http://127.0.0.1:8000/docs`. Apply database migrations from the backend directory with `Set-Location backend; .\.venv\Scripts\alembic.exe upgrade head` after local dependencies are running. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
+Open `http://127.0.0.1:5173`. The starter page checks the API at `/api/v1/health`; the API docs are at `http://127.0.0.1:8000/docs`. Run `.\scripts\bootstrap-db.ps1` after changing database settings or on an existing Compose volume that predates the identity slice. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
 
-The local Compose defaults publish PostgreSQL on `127.0.0.1:15432` and Redis on `127.0.0.1:16379`; adjust `.env` if those ports are occupied. The current starter does not yet implement authentication, tenant isolation, product tables, ingestion, agent tools, customer chat, or refund approvals. Those remain planned roadmap work. No LLM provider key is required for this shell.
+The local Compose defaults publish PostgreSQL on `127.0.0.1:15432` and Redis on `127.0.0.1:16379`; adjust `.env` if those ports are occupied. No LLM provider key is required for the current API.
+
+### Try the identity API
+
+Use the API docs or these PowerShell commands after starting the API:
+
+```powershell
+$demoEmail = "admin-$((New-Guid).ToString('N'))@example.com"
+$registration = @{ email = $demoEmail; password = "a-local-demo-password"; organization_name = "Demo Store" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/auth/register -ContentType application/json -Body $registration
+$credentials = @{ email = $demoEmail; password = "a-local-demo-password" } | ConvertTo-Json
+$tokens = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/auth/login -ContentType application/json -Body $credentials
+Invoke-RestMethod -Uri http://127.0.0.1:8000/api/v1/organizations/me -Headers @{ Authorization = "Bearer $($tokens.access_token)" }
+```
+
+Registration creates an organization and its admin. The access token lasts 15 minutes; the refresh token lasts 14 days and rotates on `/api/v1/auth/refresh`. The browser starter page still only shows API health.
+
+### Run checks
+
+```powershell
+Push-Location backend
+.\.venv\Scripts\ruff.exe check app alembic tests
+.\.venv\Scripts\pytest.exe -q
+Pop-Location
+Push-Location apps/web
+npm run build
+Pop-Location
+```
+
+The backend integration test requires PostgreSQL, the restricted application role, and the migrations. It creates two temporary organizations and verifies RLS, authentication, refresh replay, and role changes. The detailed implementation record and current test guide are in [docs/identity-tenancy-implementation.md](docs/identity-tenancy-implementation.md).
 
 ## Source of truth
 

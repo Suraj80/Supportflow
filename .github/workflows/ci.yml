@@ -10,6 +10,25 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.6-pg16-trixie
+        env:
+          POSTGRES_DB: supportflow
+          POSTGRES_USER: supportflow
+          POSTGRES_PASSWORD: supportflow_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U supportflow -d supportflow"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://supportflow:supportflow_dev@localhost:5432/supportflow
+      APP_DATABASE_URL: postgresql+asyncpg://supportflow_app:supportflow_app_dev@localhost:5432/supportflow
+      APP_DB_PASSWORD: supportflow_app_dev
+      JWT_SECRET: ci-only-secret
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,9 +37,22 @@ jobs:
       - name: Install uv
         run: python -m pip install uv
       - name: Sync backend dependencies
-        run: uv sync --project backend --extra dev
+        run: uv sync --project backend --extra dev --locked
+      - name: Bootstrap application database role
+        run: uv run --no-sync python -m app.db.bootstrap
+        working-directory: backend
+      - name: Apply migrations
+        run: uv run --no-sync alembic upgrade head
+        working-directory: backend
+      - name: Check migration metadata
+        run: uv run --no-sync alembic check
+        working-directory: backend
       - name: Lint backend
-        run: uv run --project backend ruff check app
+        run: uv run --no-sync ruff check app alembic tests
+        working-directory: backend
+      - name: Test backend
+        run: uv run --no-sync pytest -q
+        working-directory: backend
 
   frontend:
     runs-on: ubuntu-latest
