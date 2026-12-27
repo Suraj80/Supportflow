@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     )
     app_db_password: str = "supportflow_app_dev"
     jwt_secret: str = "local-only-change-before-deployment"
+    browser_origin: str = "http://127.0.0.1:5173"
     redis_url: str = "redis://localhost:16379/0"
 
     @model_validator(mode="after")

@@ -1,9 +1,11 @@
 import uuid
+from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from fastapi_users.jwt import generate_jwt
 
+from app.api.v1.identity import set_refresh_cookie
 from app.core.config import get_settings
 from app.modules.auth.dependencies import AuthContext, require_roles
 from app.modules.auth.service import (
@@ -59,3 +61,17 @@ async def test_role_dependency() -> None:
     assert error.value.status_code == 403
     context.role = "org_admin"
     assert await dependency(context) is context
+
+
+def test_browser_cookie_is_secure_outside_development(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.api.v1.identity.get_settings",
+        lambda: SimpleNamespace(app_env="production"),
+    )
+    response = Response()
+    set_refresh_cookie(response, "opaque-refresh-token")
+    cookie = response.headers["set-cookie"]
+    assert "HttpOnly" in cookie
+    assert "SameSite=strict" in cookie
+    assert "Secure" in cookie
+    assert "Max-Age=1209600" in cookie

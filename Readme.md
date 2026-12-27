@@ -2,7 +2,7 @@
 
 SupportFlow v2 is a proposed multi-tenant AI support system for e-commerce merchants. A single tool-using agent answers policy questions from merchant documents with citations, looks up authenticated customers' orders, and can request refunds. A refund is never executed by the model: it pauses for a human reviewer, then resumes through an idempotent workflow that must execute the side effect exactly once.
 
-This repository contains a FastAPI API with organization registration, login, refresh-token rotation, a tenant-scoped organization endpoint, PostgreSQL RLS, and integration tests. It also has a React/Vite starter page and local PostgreSQL/Redis services. Customer chat, knowledge retrieval, agent tools, and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
+This repository contains a FastAPI API with organization registration, login, refresh-token rotation, a tenant-scoped organization endpoint, PostgreSQL RLS, and integration tests. The React/Vite app now has registration, sign-in, session restoration, and a protected workspace entry screen. Customer chat, knowledge retrieval, agent tools, and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
 
 ## Product goals
 
@@ -56,7 +56,7 @@ Refund requests create a pending approval and interrupt the LangGraph run. Revie
 ## Repository layout
 
 ```text
-apps/web/                 React customer chat and reviewer/admin UI
+apps/web/                 React identity UI; customer chat and inbox planned
 backend/app/api/v1/        Versioned HTTP and SSE routes
 backend/app/core/          Settings, auth dependencies, tenant context, limits
 backend/app/db/            Database setup and shared persistence helpers
@@ -142,7 +142,7 @@ Set-Location apps/web
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. The starter page checks the API at `/api/v1/health`; the API docs are at `http://127.0.0.1:8000/docs`. Run `.\scripts\bootstrap-db.ps1` after changing database settings or on an existing Compose volume that predates the identity slice. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
+Open `http://127.0.0.1:5173` to create a workspace or sign in. The API docs are at `http://127.0.0.1:8000/docs`. Run `.\scripts\bootstrap-db.ps1` after changing database settings or on an existing Compose volume that predates the identity slice. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
 
 The local Compose defaults publish PostgreSQL on `127.0.0.1:15432` and Redis on `127.0.0.1:16379`; adjust `.env` if those ports are occupied. No LLM provider key is required for the current API.
 
@@ -159,7 +159,7 @@ $tokens = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/auth/
 Invoke-RestMethod -Uri http://127.0.0.1:8000/api/v1/organizations/me -Headers @{ Authorization = "Bearer $($tokens.access_token)" }
 ```
 
-Registration creates an organization and its admin. The access token lasts 15 minutes; the refresh token lasts 14 days and rotates on `/api/v1/auth/refresh`. The browser starter page still only shows API health.
+Registration creates an organization and its admin. The access token lasts 15 minutes; the refresh token lasts 14 days. The browser uses an HttpOnly refresh cookie through `/api/v1/auth/browser/*`, so the session survives a reload without placing refresh tokens in JavaScript storage. API clients can continue using the JSON token endpoints. Set `BROWSER_ORIGIN` to the web app's origin when deploying; its local default is `http://127.0.0.1:5173`.
 
 ### Run checks
 
@@ -169,11 +169,12 @@ Push-Location backend
 .\.venv\Scripts\pytest.exe -q
 Pop-Location
 Push-Location apps/web
+npm test
 npm run build
 Pop-Location
 ```
 
-The backend integration test requires PostgreSQL, the restricted application role, and the migrations. It creates two temporary organizations and verifies RLS, authentication, refresh replay, and role changes. The detailed implementation record and current test guide are in [docs/identity-tenancy-implementation.md](docs/identity-tenancy-implementation.md).
+The backend integration test requires PostgreSQL, the restricted application role, and the migrations. It creates two temporary organizations and verifies RLS, authentication, refresh replay, and role changes. For the browser flow, keep the API running, then run `npm run test:e2e` from `apps/web`; Playwright uses installed Chrome on Windows and its Chromium browser in CI. The test creates and removes a temporary workspace. See [identity and tenancy](docs/identity-tenancy-implementation.md) and the [frontend UI plan](docs/frontend-auth-ui-implementation.md) for the implementation details.
 
 ## Source of truth
 

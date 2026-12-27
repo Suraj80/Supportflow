@@ -53,6 +53,32 @@ jobs:
       - name: Test backend
         run: uv run --no-sync pytest -q
         working-directory: backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install web dependencies for browser test
+        run: npm ci --no-audit --no-fund
+        working-directory: apps/web
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - name: Start API for browser test
+        working-directory: backend
+        run: |
+          nohup uv run --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/supportflow-api.log" 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/supportflow-api.log"
+          exit 1
+      - name: Browser flow
+        run: npm run test:e2e
+        working-directory: apps/web
 
   frontend:
     runs-on: ubuntu-latest
@@ -62,7 +88,10 @@ jobs:
         with:
           node-version: "22"
       - name: Install frontend dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+        working-directory: apps/web
+      - name: Test frontend
+        run: npm test
         working-directory: apps/web
       - name: Build frontend
         run: npm run build

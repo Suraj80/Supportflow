@@ -42,6 +42,11 @@ class TokenPair(BaseModel):
     token_type: str = "bearer"
 
 
+class BrowserAccessToken(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
 class OrganizationMe(BaseModel):
     id: uuid.UUID
     name: str

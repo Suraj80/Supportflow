@@ -267,6 +267,70 @@ async def test_identity_and_tenant_isolation() -> None:
                     "/api/v1/auth/refresh", json={"refresh_token": fresh_refresh_token}
                 )
             ).status_code == 401
+
+            browser_path = "/api/v1/auth/browser"
+            browser_origin = {"Origin": settings.browser_origin}
+            assert (
+                await client.post(
+                    f"{browser_path}/login",
+                    json={"email": email, "password": password},
+                    headers={"Origin": "https://untrusted.example"},
+                )
+            ).status_code == 403
+            browser_login = await client.post(
+                f"{browser_path}/login",
+                json={"email": email, "password": password},
+                headers=browser_origin,
+            )
+            assert browser_login.status_code == 200, browser_login.text
+            assert set(browser_login.json()) == {"access_token", "token_type"}
+            cookie_header = browser_login.headers["set-cookie"]
+            assert "HttpOnly" in cookie_header
+            assert "SameSite=strict" in cookie_header
+            assert "Path=/api/v1/auth/browser" in cookie_header
+            first_cookie = client.cookies.get("supportflow_refresh")
+            assert first_cookie
+            assert (
+                await client.post(
+                    f"{browser_path}/refresh", headers={"Origin": "https://untrusted.example"}
+                )
+            ).status_code == 403
+            browser_refreshed = await client.post(f"{browser_path}/refresh", headers=browser_origin)
+            assert browser_refreshed.status_code == 200, browser_refreshed.text
+            second_cookie = client.cookies.get("supportflow_refresh")
+            assert second_cookie and second_cookie != first_cookie
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as replay_client:
+                replay = await replay_client.post(
+                    f"{browser_path}/refresh",
+                    headers={**browser_origin, "Cookie": f"supportflow_refresh={first_cookie}"},
+                )
+                assert replay.status_code == 401
+                assert "Max-Age=0" in replay.headers["set-cookie"]
+            assert (
+                await client.post(f"{browser_path}/refresh", headers=browser_origin)
+            ).status_code == 401
+            browser_login = await client.post(
+                f"{browser_path}/login",
+                json={"email": email, "password": password},
+                headers=browser_origin,
+            )
+            assert browser_login.status_code == 200
+            assert (
+                await client.post(
+                    f"{browser_path}/logout", headers={"Origin": "https://untrusted.example"}
+                )
+            ).status_code == 403
+            browser_logout = await client.post(f"{browser_path}/logout", headers=browser_origin)
+            assert browser_logout.status_code == 204
+            assert "supportflow_refresh" not in client.cookies
+            assert (
+                await client.post(f"{browser_path}/logout", headers=browser_origin)
+            ).status_code == 204
+            assert (
+                await client.post(f"{browser_path}/refresh", headers=browser_origin)
+            ).status_code == 401
     finally:
         async with owner_engine.begin() as connection:
             for user_id, organization_id in created:
