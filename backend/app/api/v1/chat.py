@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text, tuple_
 
+from app.core.config import get_settings
 from app.db.models import ChatEvent, ChatRun, ChatSession, Conversation, Message, Organization
 from app.db.session import SessionFactory
 from app.modules.auth.service import set_tenant
@@ -56,6 +57,7 @@ class MessageResponse(BaseModel):
     id: uuid.UUID
     role: str
     content: str
+    citations: list[dict] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -63,6 +65,7 @@ class HistoryResponse(BaseModel):
     messages: list[MessageResponse]
     active_run_id: uuid.UUID | None
     next_before: uuid.UUID | None
+    latest_error: str | None
 
 
 @router.post("/sessions", response_model=SessionResponse, status_code=201)
@@ -126,16 +129,22 @@ async def history(
             Message.conversation_id == conversation_id,
         )
         if before is not None:
-            marker = await session.scalar(select(Message).where(
-                Message.id == before,
-                Message.organization_id == guest.organization_id,
-                Message.conversation_id == conversation_id,
-            ))
+            marker = await session.scalar(
+                select(Message).where(
+                    Message.id == before,
+                    Message.organization_id == guest.organization_id,
+                    Message.conversation_id == conversation_id,
+                )
+            )
             if marker is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "History cursor unavailable")
-            query = query.where(tuple_(Message.created_at, Message.id) < (
-                marker.created_at, marker.id,
-            ))
+            query = query.where(
+                tuple_(Message.created_at, Message.id)
+                < (
+                    marker.created_at,
+                    marker.id,
+                )
+            )
         rows = (
             await session.scalars(
                 query.order_by(Message.created_at.desc(), Message.id.desc()).limit(
@@ -155,12 +164,34 @@ async def history(
             .order_by(ChatRun.created_at.desc())
             .limit(1)
         )
+        latest_run = await session.scalar(
+            select(ChatRun)
+            .where(
+                ChatRun.organization_id == guest.organization_id,
+                ChatRun.conversation_id == conversation_id,
+            )
+            .order_by(ChatRun.created_at.desc(), ChatRun.id.desc())
+            .limit(1)
+        )
+        latest_error = None
+        if latest_run is not None and latest_run.status == "error":
+            latest_error = await session.scalar(
+                select(ChatEvent.content)
+                .where(
+                    ChatEvent.organization_id == guest.organization_id,
+                    ChatEvent.run_id == latest_run.id,
+                    ChatEvent.event_type == "error",
+                )
+                .order_by(ChatEvent.id.desc())
+                .limit(1)
+            )
         return HistoryResponse(
             messages=[
                 MessageResponse.model_validate(row, from_attributes=True) for row in reversed(rows)
             ],
             active_run_id=active,
             next_before=rows[-1].id if has_more and rows else None,
+            latest_error=latest_error,
         )
 
 
@@ -236,6 +267,7 @@ async def send(
                 organization_id=guest.organization_id,
                 conversation_id=conversation_id,
                 customer_message_id=message_id,
+                queue_name=get_settings().chat_queue,
                 status="queued",
             )
         )
@@ -284,9 +316,12 @@ async def events(
                     )
                 ).all()
                 events_to_send = [(row.id, row.event_type, row.content) for row in rows]
-                run_status = await session.scalar(select(ChatRun.status).where(
-                    ChatRun.id == run_id, ChatRun.organization_id == guest.organization_id,
-                ))
+                run_status = await session.scalar(
+                    select(ChatRun.status).where(
+                        ChatRun.id == run_id,
+                        ChatRun.organization_id == guest.organization_id,
+                    )
+                )
             for event_id, event_type, content in events_to_send:
                 cursor = event_id
                 data = json.dumps({"run_id": str(run_id), "content": content})

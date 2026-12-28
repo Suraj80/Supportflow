@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import {
@@ -23,6 +23,7 @@ type AuthActions = {
   signIn: (email: string, password: string) => Promise<void>;
   registerAndSignIn: (organizationName: string, email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  authFetch: (path: string, options?: RequestInit) => Promise<Response>;
 };
 
 const AuthContext = createContext<AuthActions | null>(null);
@@ -131,8 +132,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearSession();
   }
 
+  const authFetch = useCallback(async (path: string, options: RequestInit = {}): Promise<Response> => {
+    async function send(token: string) {
+      const headers = new Headers(options.headers);
+      headers.set("Authorization", `Bearer ${token}`);
+      return fetch(`/api/v1${path}`, {
+        ...options,
+        headers,
+      });
+    }
+    let token = accessToken.current;
+    if (!token) {
+      const refreshed = await browserRefresh();
+      token = refreshed.access_token;
+      accessToken.current = token;
+    }
+    let response = await send(token);
+    if (response.status === 401) {
+      const refreshed = await browserRefresh();
+      accessToken.current = refreshed.access_token;
+      response = await send(refreshed.access_token);
+    }
+    return response;
+  }, []);
+
   return (
-    <AuthContext.Provider value={{ state, signIn, registerAndSignIn, signOut }}>
+    <AuthContext.Provider value={{ state, signIn, registerAndSignIn, signOut, authFetch }}>
       {children}
     </AuthContext.Provider>
   );

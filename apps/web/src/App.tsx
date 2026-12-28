@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 
 import { ApiError } from "./authApi";
 import { useAuth } from "./AuthProvider";
+import DocumentsPanel from "./DocumentsPanel";
 
 type Mode = "login" | "register";
 type FormErrors = Partial<Record<"email" | "password" | "organization", string>>;
@@ -217,6 +218,7 @@ function Workspace() {
           </dl>
           <a href={`/chat/${organization.public_chat_slug}`} className="mt-6 inline-flex rounded-xl bg-teal-800 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-900">Open customer chat</a>
         </section>
+        {organization.role === "org_admin" && <DocumentsPanel />}
       </main>
     </div>
   );

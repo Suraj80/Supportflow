@@ -2,7 +2,7 @@
 
 SupportFlow v2 is a proposed multi-tenant AI support system for e-commerce merchants. A single tool-using agent answers policy questions from merchant documents with citations, looks up authenticated customers' orders, and can request refunds. A refund is never executed by the model: it pauses for a human reviewer, then resumes through an idempotent workflow that must execute the side effect exactly once.
 
-This repository contains a FastAPI API with organization registration, login, refresh-token rotation, tenant-scoped guest chat, PostgreSQL RLS, and integration tests. The React/Vite app has registration, sign-in, session restoration, a protected workspace, and a hosted customer chat page. Knowledge retrieval, agent tools, and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
+This repository contains a FastAPI API with organization registration, login, refresh-token rotation, tenant-scoped guest chat, document ingestion and retrieval, PostgreSQL RLS, and integration tests. The React/Vite app has registration, sign-in, session restoration, a protected workspace with knowledge document management, and a hosted customer chat page. Agent tools and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
 
 ## Product goals
 
@@ -148,14 +148,24 @@ The local Compose defaults publish PostgreSQL on `127.0.0.1:15432` and Redis on 
 
 ### Try customer chat
 
-Apply the latest migration with `.\scripts\bootstrap-db.ps1`, then start the API and web app as above. Start a third terminal for the reply worker:
+Apply the latest migration with `.\scripts\bootstrap-db.ps1`, then start the API and web app as above. The API starts the chat worker automatically. For a separate worker process, set `CHAT_EMBEDDED_WORKER=false` in `.env`, restart the API, then run:
 
 ```powershell
 Set-Location backend
 .\.venv\Scripts\python.exe -m app.modules.chat.worker
 ```
 
-Register or sign in to a merchant workspace, then choose **Open customer chat**. The public page is `/chat/<organization slug>`. It creates a guest session, saves messages, and resumes an in-progress stream after reload. For a live model, set `CHAT_MODEL`, `CHAT_MODEL_URL`, and `CHAT_MODEL_API_KEY` in local `.env`, then restart the worker. The endpoint must support OpenAI-compatible streamed chat completions. Guest chat is limited to general questions; it has no access to merchant documents, orders, or refunds.
+Register or sign in to a merchant workspace, then choose **Open customer chat**. The public page is `/chat/<organization slug>`. It creates a guest session, saves messages, and resumes an in-progress stream after reload. For a live model, set `CHAT_MODEL`, `CHAT_MODEL_URL`, and `CHAT_MODEL_API_KEY` in local `.env`, then restart the API (and the separate worker if used). The endpoint must support OpenAI-compatible streamed chat completions. Keep `CHAT_QUEUE` the same for the API and any separate worker; use a different queue for isolated test environments. To verify provider access without displaying the key, run `.\.venv\Scripts\python.exe scripts\check_chat_model.py` from `backend`. Orders and refunds are not connected yet.
+
+### Try knowledge retrieval
+
+Apply migrations with `.\scripts\bootstrap-db.ps1` and restart the API. Sign in as an organization admin, then use **Knowledge documents** in the workspace to upload a PDF, Markdown, or UTF-8 text file up to 10 MB. The list changes from queued to processing to ready (or failed). Scanned PDFs require selectable text. Duplicate file content within one organization is rejected. Admins can reindex or delete documents; a ready version remains searchable during reindexing.
+
+The API starts an embedded indexing worker by default. To run it separately, set `KNOWLEDGE_EMBEDDED_WORKER=false` and run `.\.venv\Scripts\python.exe -m app.modules.knowledge.worker` from `backend`. Keep `KNOWLEDGE_QUEUE` the same for the API and worker. The default embedding model is `text-embedding-3-small`, using `EMBEDDING_API_KEY` or falling back to `CHAT_MODEL_API_KEY`; `EMBEDDING_URL` can point to a compatible provider. For local deterministic tests, set `EMBEDDING_MODEL=fake` and `CHAT_MODEL=fake`. Reindex documents after changing the embedding model.
+
+To check behavior manually, upload a short policy with a unique fact, wait for **ready**, ask about that fact in customer chat, and check the answer and displayed filename/page or section. Ask an unrelated question and check for a refusal. Upload different policies in two workspaces and confirm each chat cites only its own documents. Delete a policy and check that it no longer contributes to new answers. Historical chat keeps its citation label even if the source is removed later.
+
+For a repeatable quality check, upload `evals/knowledge_sample.md` to a test workspace and wait for **ready**. From `backend`, run `.\.venv\Scripts\python.exe scripts\evaluate_knowledge.py <organization UUID>`. It prints per-question retrieval, answers, citations, recall@5, MRR, citation accuracy, and refusal accuracy for `evals/knowledge_cases.json`. The six-case sample is a smoke baseline, not a production quality claim; expand it with representative merchant policies before tuning thresholds.
 
 ### Try the identity API
 
@@ -185,7 +195,7 @@ npm run build
 Pop-Location
 ```
 
-The backend integration tests require PostgreSQL, Redis, the restricted application role, and the migrations. They verify identity, RLS, guest ownership, idempotent chat sends, and event replay. For the browser flow, keep the API and chat worker running, then run `npm run test:e2e` from `apps/web`; Playwright uses installed Chrome on Windows and its Chromium browser in CI. See the [streaming chat plan](docs/streaming-chat-implementation.md) for this slice.
+The backend integration tests require PostgreSQL, Redis, the restricted application role, and the migrations. They verify identity, RLS, guest ownership, idempotent chat sends, event replay, document indexing, citations, refusal, and tenant isolation. `npm run test:e2e` from `apps/web` starts isolated local API and Vite servers with fake chat and embeddings; Playwright uses installed Chrome on Windows and its Chromium browser in CI. See the [streaming chat plan](docs/streaming-chat-implementation.md) for that slice.
 
 ## Source of truth
 

@@ -1,4 +1,4 @@
-import { spawn, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -13,12 +13,6 @@ const python = path.join(
 
 test("customer chat streams and survives a mobile reload", async ({ page }) => {
   const email = `chat-e2e-${randomUUID().replaceAll("-", "")}@example.com`;
-  const worker = spawn(python, ["-m", "app.modules.chat.worker"], {
-    cwd: backend,
-    env: { ...process.env, CHAT_MODEL: "fake", CHAT_FAKE_DELAY_MS: "4000" },
-    stdio: "ignore",
-    windowsHide: true,
-  });
   try {
     const registered = await page.request.post("/api/v1/auth/register", {
       data: { email, password: "a-long-local-test-password", organization_name: "Chat E2E Store" },
@@ -51,7 +45,6 @@ test("customer chat streams and survives a mobile reload", async ({ page }) => {
     expect(dimensions.width).toBeLessThanOrEqual(dimensions.viewportWidth);
     expect(dimensions.height).toBeLessThanOrEqual(dimensions.viewportHeight);
   } finally {
-    worker.kill();
     await runFile(python, [path.join(backend, "tests/e2e/cleanup_account.py"), email], {
       cwd: backend,
     });

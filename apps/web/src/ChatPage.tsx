@@ -64,6 +64,7 @@ export default function ChatPage() {
         if (cancelled) return;
         setChat(stored);
         setMessages(history.messages);
+        setError(history.latest_error || null);
         setLoading(false);
         if (history.active_run_id) void follow(stored, history.active_run_id, controller);
       } catch (cause) {
@@ -163,13 +164,26 @@ export default function ChatPage() {
           {loading && <p className="text-sm text-slate-500">Opening chat…</p>}
           {!loading && !expired && messages.length === 0 && (
             <div className="rounded-2xl bg-white p-5 text-sm leading-6 text-slate-600 shadow-sm">
-              Ask a general question. Store-specific policies, orders, and refunds are not available in this chat yet.
+              Ask a question. Answers about store policies include sources when the store has uploaded documents. Orders and refunds are not available here yet.
             </div>
           )}
           <div className="space-y-4">
             {messages.map((message) => (
               <article key={message.id} className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap ${message.role === "customer" ? "ml-auto bg-teal-800 text-white" : "bg-white text-slate-800 shadow-sm"}`}>
                 <span className="sr-only">{message.role === "customer" ? "You" : "Assistant"}: </span>{message.content}
+                {message.citations && message.citations.length > 0 && (
+                  <div className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-600">
+                    <p className="font-semibold">Sources</p>
+                    <ol className="mt-1 space-y-1">
+                      {message.citations.map((citation) => (
+                        <li key={citation.chunk_id}>
+                          [{citation.number}] {citation.filename}
+                          {citation.page_number ? `, page ${citation.page_number}` : citation.section ? `, ${citation.section}` : ""}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
               </article>
             ))}
             {partial && <article className="max-w-[85%] rounded-2xl bg-white px-4 py-3 text-sm leading-6 whitespace-pre-wrap text-slate-800 shadow-sm"><span className="sr-only">Assistant: </span>{partial}</article>}

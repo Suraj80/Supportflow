@@ -13,13 +13,20 @@ from app.db.models import ChatEvent, ChatRun, Message
 from app.db.session import SessionFactory
 from app.modules.auth.service import set_tenant
 from app.modules.chat.model import stream_reply
+from app.modules.knowledge.grounded import REFUSAL, answer_question
+from app.modules.knowledge.retrieval import citations_still_active, has_knowledge, retrieve
 
 logger = logging.getLogger(__name__)
 
 
-async def claim_run() -> tuple[uuid.UUID, uuid.UUID] | None:
+async def claim_run(queue_name: str | None = None) -> tuple[uuid.UUID, uuid.UUID] | None:
     async with SessionFactory() as session, session.begin():
-        row = (await session.execute(text("SELECT * FROM chat_claim_run()"))).first()
+        row = (
+            await session.execute(
+                text("SELECT * FROM chat_claim_run(:queue_name)"),
+                {"queue_name": queue_name or get_settings().chat_queue},
+            )
+        ).first()
         return (row[0], row[1]) if row else None
 
 
@@ -48,9 +55,28 @@ async def run_once(organization_id: uuid.UUID, run_id: uuid.UUID) -> None:
         ).all()
 
     answer = ""
+    citations: list[dict] = []
     try:
-        async with asyncio.timeout(55):
-            async for chunk in stream_reply([(row[0], row[1]) for row in history]):
+
+        async def chunks():
+            nonlocal citations
+            question = history[-1][1]
+            greeting = question.lower().strip(" .!?") in {"hi", "hello", "thanks", "thank you"}
+            if not greeting and await has_knowledge(organization_id):
+                evidence = await retrieve(organization_id, question)
+                grounded = await answer_question(question, evidence)
+                citations = grounded.citations
+                if citations and not await citations_still_active(organization_id, citations):
+                    citations = []
+                    grounded = type(grounded)(REFUSAL, [])
+                for position in range(0, len(grounded.text), 80):
+                    yield grounded.text[position : position + 80]
+            else:
+                async for chunk in stream_reply([(row[0], row[1]) for row in history]):
+                    yield chunk
+
+        async with asyncio.timeout(75):
+            async for chunk in chunks():
                 if len(answer) + len(chunk) > 4000:
                     break
                 answer += chunk
@@ -78,6 +104,7 @@ async def run_once(organization_id: uuid.UUID, run_id: uuid.UUID) -> None:
                     conversation_id=conversation_id,
                     role="assistant",
                     content=answer,
+                    citations=citations,
                 )
             )
             session.add(

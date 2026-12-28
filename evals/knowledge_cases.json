@@ -1,0 +1,8 @@
+[
+  {"question": "How many days after delivery can the violet kettle be returned?", "expected_document": "knowledge_sample.md"},
+  {"question": "Does a violet kettle return require original packaging?", "expected_document": "knowledge_sample.md"},
+  {"question": "How many business days does domestic violet kettle shipping take?", "expected_document": "knowledge_sample.md"},
+  {"question": "How long is the violet kettle limited warranty?", "expected_document": "knowledge_sample.md"},
+  {"question": "What is the international express shipping price?", "expected_document": null},
+  {"question": "Can I exchange a blue bicycle at a retail location?", "expected_document": null}
+]

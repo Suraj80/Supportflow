@@ -18,6 +18,7 @@ async def test_guest_chat_isolation_idempotency_and_replay(monkeypatch: pytest.M
         yield "I can help with general questions."
 
     monkeypatch.setattr("app.modules.chat.worker.stream_reply", fake_reply)
+    monkeypatch.setattr(get_settings(), "chat_queue", f"test-{uuid.uuid4().hex}")
     owner_engine = create_async_engine(get_settings().database_url)
     created: list[tuple[uuid.UUID, uuid.UUID]] = []
     transport = httpx.ASGITransport(app=app)
@@ -143,6 +144,7 @@ async def test_guest_chat_isolation_idempotency_and_replay(monkeypatch: pytest.M
                 )
                 assert changed.rowcount == 0
 
+            assert await claim_run("different-queue") is None
             claimed = await claim_run()
             assert claimed == (org_a, uuid.UUID(sent.json()["run_id"]))
             await run_once(*claimed)
@@ -230,11 +232,34 @@ async def test_guest_chat_isolation_idempotency_and_replay(monkeypatch: pytest.M
                 )
             await maintain_runs()
             interrupted_stream = await client.get(
-                event_path, headers=headers_a,
+                event_path,
+                headers=headers_a,
                 params={"run_id": interrupted.json()["run_id"]},
             )
             assert "event: error" in interrupted_stream.text
-            assert "reply was interrupted" in interrupted_stream.text
+            assert "reply service was interrupted" in interrupted_stream.text
+
+            stalled = await client.post(
+                path,
+                headers=headers_a,
+                json={
+                    "content": "Queued too long",
+                    "client_message_id": str(uuid.uuid4()),
+                },
+            )
+            assert stalled.status_code == 202
+            async with owner_engine.begin() as connection:
+                await connection.execute(
+                    text("UPDATE chat_runs SET created_at = :old WHERE id = :id"),
+                    {
+                        "old": datetime.now(UTC) - timedelta(seconds=150),
+                        "id": uuid.UUID(stalled.json()["run_id"]),
+                    },
+                )
+            await maintain_runs()
+            stalled_history = await client.get(path, headers=headers_a)
+            assert stalled_history.json()["active_run_id"] is None
+            assert "reply service was interrupted" in stalled_history.json()["latest_error"]
 
             async with owner_engine.begin() as connection:
                 await connection.execute(

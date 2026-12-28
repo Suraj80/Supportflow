@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     chat_model_url: str = "https://api.openai.com/v1/chat/completions"
     chat_model_api_key: str = ""
     chat_fake_delay_ms: int = 150
+    chat_embedded_worker: bool = True
+    chat_queue: str = Field(
+        default="default", min_length=1, max_length=40, pattern=r"^[a-zA-Z0-9_-]+$"
+    )
+    embedding_model: str = "text-embedding-3-small"
+    embedding_url: str = "https://api.openai.com/v1/embeddings"
+    embedding_api_key: str = ""
+    knowledge_queue: str = "default"
+    knowledge_embedded_worker: bool = True
 
     @model_validator(mode="after")
     def require_nonlocal_secret(self) -> "Settings":

@@ -11,13 +11,24 @@ export type ChatMessage = {
   id: string;
   role: "customer" | "assistant";
   content: string;
+  citations?: Citation[];
   created_at: string;
+};
+
+export type Citation = {
+  number: number;
+  chunk_id: string;
+  document_id: string;
+  filename: string;
+  page_number: number | null;
+  section: string | null;
 };
 
 export type ChatHistory = {
   messages: ChatMessage[];
   active_run_id: string | null;
   next_before: string | null;
+  latest_error?: string | null;
 };
 
 async function request<T>(path: string, token?: string, body?: unknown): Promise<T> {
