@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     jwt_secret: str = "local-only-change-before-deployment"
     browser_origin: str = "http://127.0.0.1:5173"
     redis_url: str = "redis://localhost:16379/0"
+    chat_model: str = "fake"
+    chat_model_url: str = "https://api.openai.com/v1/chat/completions"
+    chat_model_api_key: str = ""
+    chat_fake_delay_ms: int = 150
 
     @model_validator(mode="after")
     def require_nonlocal_secret(self) -> "Settings":

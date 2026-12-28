@@ -81,11 +81,13 @@ async def test_identity_and_tenant_isolation() -> None:
                 "id": a["organization_id"],
                 "name": "Tenant a",
                 "role": "org_admin",
+                "public_chat_slug": f"org-{uuid.UUID(a['organization_id']).hex}",
             }
             assert b_me.json() == {
                 "id": b["organization_id"],
                 "name": "Tenant b",
                 "role": "org_admin",
+                "public_chat_slug": f"org-{uuid.UUID(b['organization_id']).hex}",
             }
             assert (
                 await client.get(
@@ -314,7 +316,7 @@ async def test_identity_and_tenant_isolation() -> None:
             browser_login = await client.post(
                 f"{browser_path}/login",
                 json={"email": email, "password": password},
-                headers=browser_origin,
+                headers={"Origin": "http://localhost:5173"},
             )
             assert browser_login.status_code == 200
             assert (
@@ -322,7 +324,26 @@ async def test_identity_and_tenant_isolation() -> None:
                     f"{browser_path}/logout", headers={"Origin": "https://untrusted.example"}
                 )
             ).status_code == 403
-            browser_logout = await client.post(f"{browser_path}/logout", headers=browser_origin)
+            async with owner_engine.begin() as connection:
+                await connection.execute(
+                    text(
+                        "DELETE FROM organization_members "
+                        "WHERE organization_id = :org AND user_id = :user"
+                    ),
+                    {
+                        "org": uuid.UUID(b["organization_id"]),
+                        "user": uuid.UUID(b["user_id"]),
+                    },
+                )
+            assert (
+                await client.get(
+                    "/api/v1/organizations/me",
+                    headers={"Authorization": f"Bearer {browser_login.json()['access_token']}"},
+                )
+            ).status_code == 403
+            browser_logout = await client.post(
+                f"{browser_path}/logout", headers={"Origin": "http://localhost:5173"}
+            )
             assert browser_logout.status_code == 204
             assert "supportflow_refresh" not in client.cookies
             assert (

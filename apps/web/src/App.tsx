@@ -68,6 +68,12 @@ function AuthForm() {
         setServerError("Email or password is incorrect.");
       } else if (error instanceof ApiError && error.status === 409) {
         setServerError("An account with this email already exists. Sign in instead.");
+      } else if (error instanceof ApiError && error.status === 403) {
+        setServerError(
+          error.message === "Browser origin not allowed"
+            ? "This page address is not allowed for sign-in. Use the configured app URL."
+            : "Your account does not have an active organization membership.",
+        );
       } else if (error instanceof ApiError && error.status === 422) {
         setServerError("Check your details and try again.");
       } else if (error instanceof Error && error.message.startsWith("Workspace created.")) {
@@ -209,6 +215,7 @@ function Workspace() {
             <div className="flex justify-between gap-4 py-3"><dt className="text-slate-500">Organization</dt><dd className="font-medium text-slate-900">{organization.name}</dd></div>
             <div className="flex justify-between gap-4 py-3"><dt className="text-slate-500">Your role</dt><dd className="font-medium text-slate-900">{organization.role === "org_admin" ? "Organization admin" : "Reviewer"}</dd></div>
           </dl>
+          <a href={`/chat/${organization.public_chat_slug}`} className="mt-6 inline-flex rounded-xl bg-teal-800 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-900">Open customer chat</a>
         </section>
       </main>
     </div>

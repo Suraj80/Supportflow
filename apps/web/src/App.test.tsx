@@ -121,7 +121,7 @@ describe("workspace identity UI", () => {
     expect(second.queryClient.getQueryData(["organization", "me"])).toBeUndefined();
   });
 
-  it("shows access denied when membership is removed", async () => {
+  it("lets a user sign out when membership is removed", async () => {
     mockFetch((path) => {
       if (path.endsWith("/auth/browser/refresh")) return json(200, tokens);
       if (path.endsWith("/organizations/me")) return json(403, { detail: "Membership required" });
@@ -130,6 +130,22 @@ describe("workspace identity UI", () => {
     });
     renderApp();
     expect(await screen.findByRole("heading", { name: "Workspace access unavailable" })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in to your workspace" })).toBeInTheDocument();
+  });
+
+  it("does not confuse an origin rejection with missing membership", async () => {
+    mockFetch((path) => {
+      if (path.endsWith("/auth/browser/refresh")) {
+        return json(403, { detail: "Browser origin not allowed" });
+      }
+      throw new Error("Unexpected request: " + path);
+    });
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "Sign in to your workspace" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("This page address is not allowed");
+    expect(screen.queryByRole("heading", { name: "Workspace access unavailable" })).not.toBeInTheDocument();
   });
 
   it("refreshes and retries once when organization lookup returns 401", async () => {

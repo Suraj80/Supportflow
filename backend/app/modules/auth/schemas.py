@@ -51,3 +51,4 @@ class OrganizationMe(BaseModel):
     id: uuid.UUID
     name: str
     role: str
+    public_chat_slug: str

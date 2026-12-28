@@ -2,6 +2,7 @@ import hmac
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
@@ -42,7 +43,15 @@ REFRESH_COOKIE_PATH = "/api/v1/auth/browser"
 
 
 def require_browser_origin(request: Request) -> None:
-    if request.headers.get("origin") != get_settings().browser_origin:
+    settings = get_settings()
+    allowed_origins = {settings.browser_origin}
+    if settings.app_env == "development":
+        configured = urlsplit(settings.browser_origin)
+        if configured.hostname in {"127.0.0.1", "localhost"}:
+            alternate_host = "localhost" if configured.hostname == "127.0.0.1" else "127.0.0.1"
+            port = f":{configured.port}" if configured.port is not None else ""
+            allowed_origins.add(f"{configured.scheme}://{alternate_host}{port}")
+    if request.headers.get("origin") not in allowed_origins:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Browser origin not allowed")
 
 
@@ -77,7 +86,11 @@ async def register(
     try:
         async with session.begin():
             await set_tenant(session, organization_id)
-            organization = Organization(id=organization_id, name=body.organization_name.strip())
+            organization = Organization(
+                id=organization_id,
+                name=body.organization_name.strip(),
+                public_chat_slug=f"org-{organization_id.hex}",
+            )
             session.add(organization)
             await session.flush()
             manager = user_manager(session)
@@ -293,4 +306,9 @@ async def organization_me(
     organization = await context.session.get(Organization, context.organization_id)
     if organization is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Organization unavailable")
-    return OrganizationMe(id=organization.id, name=organization.name, role=context.role)
+    return OrganizationMe(
+        id=organization.id,
+        name=organization.name,
+        role=context.role,
+        public_chat_slug=organization.public_chat_slug,
+    )

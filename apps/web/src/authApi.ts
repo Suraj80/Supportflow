@@ -2,6 +2,7 @@ export type Organization = {
   id: string;
   name: string;
   role: "org_admin" | "reviewer";
+  public_chat_slug: string;
 };
 
 type AccessToken = { access_token: string; token_type: "bearer" };

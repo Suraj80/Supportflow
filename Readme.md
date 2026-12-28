@@ -2,7 +2,7 @@
 
 SupportFlow v2 is a proposed multi-tenant AI support system for e-commerce merchants. A single tool-using agent answers policy questions from merchant documents with citations, looks up authenticated customers' orders, and can request refunds. A refund is never executed by the model: it pauses for a human reviewer, then resumes through an idempotent workflow that must execute the side effect exactly once.
 
-This repository contains a FastAPI API with organization registration, login, refresh-token rotation, a tenant-scoped organization endpoint, PostgreSQL RLS, and integration tests. The React/Vite app now has registration, sign-in, session restoration, and a protected workspace entry screen. Customer chat, knowledge retrieval, agent tools, and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
+This repository contains a FastAPI API with organization registration, login, refresh-token rotation, tenant-scoped guest chat, PostgreSQL RLS, and integration tests. The React/Vite app has registration, sign-in, session restoration, a protected workspace, and a hosted customer chat page. Knowledge retrieval, agent tools, and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
 
 ## Product goals
 
@@ -144,7 +144,18 @@ npm run dev
 
 Open `http://127.0.0.1:5173` to create a workspace or sign in. The API docs are at `http://127.0.0.1:8000/docs`. Run `.\scripts\bootstrap-db.ps1` after changing database settings or on an existing Compose volume that predates the identity slice. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
 
-The local Compose defaults publish PostgreSQL on `127.0.0.1:15432` and Redis on `127.0.0.1:16379`; adjust `.env` if those ports are occupied. No LLM provider key is required for the current API.
+The local Compose defaults publish PostgreSQL on `127.0.0.1:15432` and Redis on `127.0.0.1:16379`; adjust `.env` if those ports are occupied. Guest chat uses the built-in fake reply by default, so no model key is needed locally.
+
+### Try customer chat
+
+Apply the latest migration with `.\scripts\bootstrap-db.ps1`, then start the API and web app as above. Start a third terminal for the reply worker:
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m app.modules.chat.worker
+```
+
+Register or sign in to a merchant workspace, then choose **Open customer chat**. The public page is `/chat/<organization slug>`. It creates a guest session, saves messages, and resumes an in-progress stream after reload. For a live model, set `CHAT_MODEL`, `CHAT_MODEL_URL`, and `CHAT_MODEL_API_KEY` in local `.env`, then restart the worker. The endpoint must support OpenAI-compatible streamed chat completions. Guest chat is limited to general questions; it has no access to merchant documents, orders, or refunds.
 
 ### Try the identity API
 
@@ -174,7 +185,7 @@ npm run build
 Pop-Location
 ```
 
-The backend integration test requires PostgreSQL, the restricted application role, and the migrations. It creates two temporary organizations and verifies RLS, authentication, refresh replay, and role changes. For the browser flow, keep the API running, then run `npm run test:e2e` from `apps/web`; Playwright uses installed Chrome on Windows and its Chromium browser in CI. The test creates and removes a temporary workspace. See [identity and tenancy](docs/identity-tenancy-implementation.md) and the [frontend UI plan](docs/frontend-auth-ui-implementation.md) for the implementation details.
+The backend integration tests require PostgreSQL, Redis, the restricted application role, and the migrations. They verify identity, RLS, guest ownership, idempotent chat sends, and event replay. For the browser flow, keep the API and chat worker running, then run `npm run test:e2e` from `apps/web`; Playwright uses installed Chrome on Windows and its Chromium browser in CI. See the [streaming chat plan](docs/streaming-chat-implementation.md) for this slice.
 
 ## Source of truth
 

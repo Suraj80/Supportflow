@@ -1,0 +1,144 @@
+"""Run with `python -m app.modules.chat.worker` from the backend directory."""
+
+import asyncio
+import logging
+import uuid
+from datetime import UTC, datetime
+
+from redis.asyncio import Redis
+from sqlalchemy import select, text
+
+from app.core.config import get_settings
+from app.db.models import ChatEvent, ChatRun, Message
+from app.db.session import SessionFactory
+from app.modules.auth.service import set_tenant
+from app.modules.chat.model import stream_reply
+
+logger = logging.getLogger(__name__)
+
+
+async def claim_run() -> tuple[uuid.UUID, uuid.UUID] | None:
+    async with SessionFactory() as session, session.begin():
+        row = (await session.execute(text("SELECT * FROM chat_claim_run()"))).first()
+        return (row[0], row[1]) if row else None
+
+
+async def maintain_runs() -> None:
+    async with SessionFactory() as session, session.begin():
+        await session.execute(text("SELECT chat_fail_abandoned()"))
+        await session.execute(text("SELECT chat_purge_events()"))
+
+
+async def run_once(organization_id: uuid.UUID, run_id: uuid.UUID) -> None:
+    async with SessionFactory() as session, session.begin():
+        await set_tenant(session, organization_id)
+        run = await session.get(ChatRun, run_id)
+        if run is None or run.status != "running":
+            return
+        conversation_id = run.conversation_id
+        history = (
+            await session.execute(
+                select(Message.role, Message.content)
+                .where(
+                    Message.organization_id == organization_id,
+                    Message.conversation_id == conversation_id,
+                )
+                .order_by(Message.created_at, Message.id)
+            )
+        ).all()
+
+    answer = ""
+    try:
+        async with asyncio.timeout(55):
+            async for chunk in stream_reply([(row[0], row[1]) for row in history]):
+                if len(answer) + len(chunk) > 4000:
+                    break
+                answer += chunk
+                async with SessionFactory() as session, session.begin():
+                    await set_tenant(session, organization_id)
+                    session.add(
+                        ChatEvent(
+                            organization_id=organization_id,
+                            conversation_id=conversation_id,
+                            run_id=run_id,
+                            event_type="delta",
+                            content=chunk,
+                        )
+                    )
+        if not answer:
+            raise RuntimeError("Model returned an empty reply")
+        async with SessionFactory() as session, session.begin():
+            await set_tenant(session, organization_id)
+            run = await session.get(ChatRun, run_id, with_for_update=True)
+            if run is None or run.status != "running":
+                return
+            session.add(
+                Message(
+                    organization_id=organization_id,
+                    conversation_id=conversation_id,
+                    role="assistant",
+                    content=answer,
+                )
+            )
+            session.add(
+                ChatEvent(
+                    organization_id=organization_id,
+                    conversation_id=conversation_id,
+                    run_id=run_id,
+                    event_type="done",
+                    content="",
+                )
+            )
+            run.status = "done"
+            run.completed_at = datetime.now(UTC)
+    except Exception:
+        logger.exception("Chat run failed: %s", run_id)
+        async with SessionFactory() as session, session.begin():
+            await set_tenant(session, organization_id)
+            run = await session.get(ChatRun, run_id, with_for_update=True)
+            if run is None or run.status != "running":
+                return
+            session.add(
+                ChatEvent(
+                    organization_id=organization_id,
+                    conversation_id=conversation_id,
+                    run_id=run_id,
+                    event_type="error",
+                    content="The reply could not be completed. Please try again.",
+                )
+            )
+            run.status = "error"
+            run.completed_at = datetime.now(UTC)
+
+
+async def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    redis = Redis.from_url(get_settings().redis_url)
+    pubsub = redis.pubsub()
+    subscribed = False
+    last_reconcile = 0.0
+    try:
+        while True:
+            now = asyncio.get_running_loop().time()
+            if now - last_reconcile > 15:
+                await maintain_runs()
+                last_reconcile = now
+            claimed = await claim_run()
+            if claimed:
+                await run_once(*claimed)
+                continue
+            try:
+                if not subscribed:
+                    await pubsub.subscribe("supportflow:chat")
+                    subscribed = True
+                await pubsub.get_message(ignore_subscribe_messages=True, timeout=1)
+            except Exception:
+                subscribed = False
+                await asyncio.sleep(1)
+    finally:
+        await pubsub.aclose()
+        await redis.aclose()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

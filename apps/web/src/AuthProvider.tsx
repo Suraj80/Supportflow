@@ -28,6 +28,8 @@ type AuthActions = {
 const AuthContext = createContext<AuthActions | null>(null);
 const organizationQueryKey = ["organization", "me"];
 
+class MembershipDeniedError extends Error {}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const accessToken = useRef<string | null>(null);
@@ -41,17 +43,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function loadOrganization(token: string): Promise<Organization> {
+    async function fetchOrganization(accessToken: string): Promise<Organization> {
+      try {
+        return await getOrganization(accessToken);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 403) {
+          throw new MembershipDeniedError();
+        }
+        throw error;
+      }
+    }
+
     queryClient.removeQueries({ queryKey: organizationQueryKey });
     return queryClient.fetchQuery({
       queryKey: organizationQueryKey,
       queryFn: async () => {
         try {
-          return await getOrganization(token);
+          return await fetchOrganization(token);
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 401) throw error;
           const refreshed = await browserRefresh();
           accessToken.current = refreshed.access_token;
-          return getOrganization(refreshed.access_token);
+          return fetchOrganization(refreshed.access_token);
         }
       },
       retry: false,
@@ -73,10 +86,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        if (error instanceof ApiError && error.status === 403) {
+        if (error instanceof MembershipDeniedError) {
           setState({ status: "access_denied" });
         } else if (error instanceof ApiError && error.status === 401) {
           clearSession();
+        } else if (error instanceof ApiError && error.status === 403) {
+          clearSession("This page address is not allowed for sign-in. Use the configured app URL.");
         } else {
           clearSession("Unable to reach the API. Check that the backend is running.");
         }
@@ -93,7 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const organization = await loadOrganization(tokens.access_token);
       setState({ status: "signed_in", organization });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 403) {
+      if (error instanceof MembershipDeniedError) {
         setState({ status: "access_denied" });
         return;
       }
