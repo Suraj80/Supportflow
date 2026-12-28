@@ -179,6 +179,22 @@ async def test_documents_index_citations_refusal_and_tenant_isolation(
                 )
             ).status_code == 204
             assert await retrieve(uuid.UUID(alpha["organization_id"]), question) == []
+            async with owner_engine.begin() as connection:
+                await connection.execute(
+                    text(
+                        "UPDATE organization_members SET role = 'reviewer' "
+                        "WHERE organization_id = :org AND user_id = :user"
+                    ),
+                    {"org": alpha["organization_id"], "user": alpha["user_id"]},
+                )
+            assert (await client.get("/api/v1/documents", headers=alpha_headers)).status_code == 403
+            assert (
+                await client.post(
+                    "/api/v1/documents",
+                    headers=alpha_headers,
+                    files={"file": ("returns.md", policy, "text/markdown")},
+                )
+            ).status_code == 403
     finally:
         async with owner_engine.begin() as connection:
             for user_id, organization_id in created:

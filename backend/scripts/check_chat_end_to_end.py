@@ -21,17 +21,23 @@ async def main(base_url: str) -> None:
     user_id: uuid.UUID | None = None
     try:
         async with httpx.AsyncClient(base_url=base_url, timeout=90) as client:
-            registered = await client.post("/api/v1/auth/register", json={
-                "email": email,
-                "password": "a-long-local-test-password",
-                "organization_name": "Live chat smoke test",
-            })
+            registered = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "email": email,
+                    "password": "a-long-local-test-password",
+                    "organization_name": "Live chat smoke test",
+                },
+            )
             registered.raise_for_status()
             organization_id = uuid.UUID(registered.json()["organization_id"])
             user_id = uuid.UUID(registered.json()["user_id"])
-            opened = await client.post("/api/v1/chat/sessions", json={
-                "organization_slug": f"org-{organization_id.hex}",
-            })
+            opened = await client.post(
+                "/api/v1/chat/sessions",
+                json={
+                    "organization_slug": f"org-{organization_id.hex}",
+                },
+            )
             opened.raise_for_status()
             headers = {"Authorization": f"Bearer {opened.json()['token']}"}
             conversation = await client.post("/api/v1/chat/conversations", headers=headers)
@@ -58,11 +64,13 @@ async def main(base_url: str) -> None:
                     if line.startswith("event: "):
                         event_types.append(line[7:])
             history = await client.get(
-                f"/api/v1/chat/conversations/{conversation_id}/messages", headers=headers,
+                f"/api/v1/chat/conversations/{conversation_id}/messages",
+                headers=headers,
             )
             history.raise_for_status()
             replies = [
-                message["content"] for message in history.json()["messages"]
+                message["content"]
+                for message in history.json()["messages"]
                 if message["role"] == "assistant"
             ]
             if "done" not in event_types or not replies:

@@ -33,7 +33,8 @@ async def evaluate(organization_id: uuid.UUID, dataset: Path) -> dict:
                 "reciprocal_rank": 1 / min(positions) if positions else 0.0 if expected else None,
                 "correct_refusal": (answer.text == REFUSAL) if expected is None else None,
                 "correct_citation": (bool(cited) and all(name == expected for name in cited))
-                if expected else None,
+                if expected
+                else None,
             }
         )
     answerable = [row for row in results if row["expected_document"]]
@@ -41,13 +42,17 @@ async def evaluate(organization_id: uuid.UUID, dataset: Path) -> dict:
     metrics = {
         "cases": len(results),
         "recall_at_5": sum(row["recall_at_5"] for row in answerable) / len(answerable)
-        if answerable else None,
+        if answerable
+        else None,
         "mrr": sum(row["reciprocal_rank"] for row in answerable) / len(answerable)
-        if answerable else None,
+        if answerable
+        else None,
         "citation_accuracy": sum(row["correct_citation"] for row in answerable) / len(answerable)
-        if answerable else None,
+        if answerable
+        else None,
         "refusal_accuracy": sum(row["correct_refusal"] for row in unanswerable) / len(unanswerable)
-        if unanswerable else None,
+        if unanswerable
+        else None,
     }
     return {"metrics": metrics, "results": results}
 

@@ -41,17 +41,25 @@ def upgrade() -> None:
         sa.Column("target_generation", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("attempts", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("error", sa.String(300)),
-        sa.Column("queued_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "queued_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.Column("started_at", sa.DateTime(timezone=True)),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["uploaded_by"], ["users.id"], ondelete="SET NULL"),
         sa.UniqueConstraint("organization_id", "id", name="uq_documents_org_id"),
         sa.UniqueConstraint("organization_id", "content_hash", name="uq_documents_org_hash"),
-        sa.CheckConstraint("status IN ('queued', 'processing', 'ready', 'failed')", name="ck_documents_status"),
+        sa.CheckConstraint(
+            "status IN ('queued', 'processing', 'ready', 'failed')", name="ck_documents_status"
+        ),
         sa.CheckConstraint("byte_size > 0 AND byte_size <= 10485760", name="ck_documents_size"),
     )
-    op.create_index("ix_documents_org_status", "documents", ["organization_id", "status", "created_at"])
+    op.create_index(
+        "ix_documents_org_status", "documents", ["organization_id", "status", "created_at"]
+    )
     op.create_index("ix_documents_queue", "documents", ["queue_name", "status", "queued_at"])
     op.create_table(
         "document_chunks",
@@ -66,20 +74,33 @@ def upgrade() -> None:
         sa.Column("embedding", Vector(1536), nullable=False),
         sa.Column("embedding_model", sa.String(100), nullable=False),
         sa.Column("dimension", sa.Integer(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.ForeignKeyConstraint(
             ["organization_id", "document_id"],
-            ["documents.organization_id", "documents.id"], ondelete="CASCADE",
+            ["documents.organization_id", "documents.id"],
+            ondelete="CASCADE",
         ),
         sa.UniqueConstraint(
-            "organization_id", "document_id", "generation", "ordinal",
+            "organization_id",
+            "document_id",
+            "generation",
+            "ordinal",
             name="uq_document_chunks_position",
         ),
     )
-    op.create_index("ix_document_chunks_active", "document_chunks", ["organization_id", "document_id", "generation"])
     op.create_index(
-        "ix_document_chunks_embedding_hnsw", "document_chunks", ["embedding"],
-        postgresql_using="hnsw", postgresql_ops={"embedding": "vector_cosine_ops"},
+        "ix_document_chunks_active",
+        "document_chunks",
+        ["organization_id", "document_id", "generation"],
+    )
+    op.create_index(
+        "ix_document_chunks_embedding_hnsw",
+        "document_chunks",
+        ["embedding"],
+        postgresql_using="hnsw",
+        postgresql_ops={"embedding": "vector_cosine_ops"},
     )
     for table in ("documents", "document_chunks"):
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
@@ -101,7 +122,8 @@ def upgrade() -> None:
                 WHERE d.status = 'queued' AND d.queue_name = p_queue
                 ORDER BY d.queued_at, d.id FOR UPDATE SKIP LOCKED LIMIT 1
             )
-            UPDATE documents d SET status = 'processing', started_at = now(), attempts = attempts + 1
+            UPDATE documents d SET status = 'processing', started_at = now(),
+                attempts = attempts + 1
             FROM next_job WHERE d.id = next_job.id
             RETURNING d.organization_id, d.id;
         END $$

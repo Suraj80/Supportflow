@@ -22,9 +22,7 @@ def upgrade() -> None:
         sa.Column("queue_name", sa.String(40), nullable=False, server_default="default"),
     )
     op.drop_index("ix_chat_runs_queue", table_name="chat_runs")
-    op.create_index(
-        "ix_chat_runs_queue", "chat_runs", ["queue_name", "status", "created_at"]
-    )
+    op.create_index("ix_chat_runs_queue", "chat_runs", ["queue_name", "status", "created_at"])
     op.execute("REVOKE EXECUTE ON FUNCTION chat_claim_run() FROM supportflow_app")
     op.execute("""
         CREATE FUNCTION chat_claim_run(p_queue_name text)
