@@ -142,7 +142,7 @@ Set-Location apps/web
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173` to create a workspace or sign in. The API docs are at `http://127.0.0.1:8000/docs`. Run `.\scripts\bootstrap-db.ps1` after changing database settings or on an existing Compose volume that predates the identity slice. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
+Open `http://127.0.0.1:5173` for the public landing page. Use `/login` to sign in or create a workspace; after sign-in, the dashboard is at `/dashboard`. The API docs are at `http://127.0.0.1:8000/docs`. Run `.\scripts\bootstrap-db.ps1` after changing database settings or on an existing Compose volume that predates the identity slice. `docker compose down` stops the local services; named volumes retain their data. Add `.env` secrets locally and never commit them.
 
 The local Compose defaults publish PostgreSQL on `127.0.0.1:15432` and Redis on `127.0.0.1:16379`; adjust `.env` if those ports are occupied. Guest chat uses the built-in fake reply by default, so no model key is needed locally.
 

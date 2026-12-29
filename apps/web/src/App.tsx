@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { ApiError } from "./authApi";
 import { useAuth } from "./AuthProvider";
-import DocumentsPanel from "./DocumentsPanel";
+import Dashboard from "./Dashboard";
 
 type Mode = "login" | "register";
 type FormErrors = Partial<Record<"email" | "password" | "organization", string>>;
@@ -19,7 +19,7 @@ function Brand() {
 
 function AuthForm() {
   const { state, signIn, registerAndSignIn } = useAuth();
-  const [mode, setMode] = useState<Mode>("login");
+  const [mode, setMode] = useState<Mode>(new URLSearchParams(window.location.search).get("mode") === "register" ? "register" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [organizationName, setOrganizationName] = useState("");
@@ -96,7 +96,7 @@ function AuthForm() {
     <div className="auth-backdrop flex min-h-dvh flex-col">
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-3 sm:px-10 sm:py-4">
         <Brand />
-        <span className="hidden rounded-full border border-teal-800/15 bg-white/70 px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] text-teal-900 sm:block">Merchant workspace</span>
+        <a href="/" className="rounded-full border border-teal-800/15 bg-white/70 px-4 py-2 text-xs font-semibold text-teal-900 hover:bg-white">Back to home</a>
       </header>
 
       <main className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-8 px-6 py-3 sm:px-10 sm:py-5 lg:grid-cols-[1fr_440px] lg:gap-16">
@@ -172,56 +172,7 @@ function AuthForm() {
 }
 
 function Workspace() {
-  const { state, signOut } = useAuth();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (state.status !== "signed_in") return null;
-
-  async function logout() {
-    if (pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      await signOut();
-    } catch {
-      setError("Could not sign out. Please try again.");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  const organization = state.organization;
-  return (
-    <div className="min-h-screen bg-[color:var(--canvas)]">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5 sm:px-10">
-          <Brand />
-          <button type="button" onClick={logout} disabled={pending} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 disabled:opacity-60">
-            {pending ? "Signing out…" : "Sign out"}
-          </button>
-        </div>
-      </header>
-      <main className="mx-auto max-w-6xl px-6 py-14 sm:px-10 sm:py-20">
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Your workspace</p>
-        <h1 className="mt-3 text-4xl font-semibold tracking-[-0.04em] text-slate-950 sm:text-5xl">
-          Welcome to {organization.name}
-        </h1>
-        <p className="mt-5 max-w-2xl text-lg leading-8 text-slate-600">
-          Your organization is ready. This is the starting point for the support tools being built next.
-        </p>
-        {error && <p role="alert" className="mt-6 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-        <section className="mt-12 max-w-xl rounded-2xl border border-slate-200 bg-white p-7 shadow-sm" aria-labelledby="details-heading">
-          <h2 id="details-heading" className="text-lg font-semibold text-slate-900">Workspace details</h2>
-          <dl className="mt-6 divide-y divide-slate-100 text-sm">
-            <div className="flex justify-between gap-4 py-3"><dt className="text-slate-500">Organization</dt><dd className="font-medium text-slate-900">{organization.name}</dd></div>
-            <div className="flex justify-between gap-4 py-3"><dt className="text-slate-500">Your role</dt><dd className="font-medium text-slate-900">{organization.role === "org_admin" ? "Organization admin" : "Reviewer"}</dd></div>
-          </dl>
-          <a href={`/chat/${organization.public_chat_slug}`} className="mt-6 inline-flex rounded-xl bg-teal-800 px-5 py-3 text-sm font-semibold text-white hover:bg-teal-900">Open customer chat</a>
-        </section>
-        {organization.role === "org_admin" && <DocumentsPanel />}
-      </main>
-    </div>
-  );
+  return <Dashboard />;
 }
 
 function AccessDenied() {
@@ -242,6 +193,13 @@ function AccessDenied() {
 
 export default function App() {
   const { state } = useAuth();
+  useEffect(() => {
+    if (state.status === "signed_in" && window.location.pathname === "/login") {
+      window.history.replaceState(null, "", "/dashboard");
+    } else if (state.status === "signed_out" && window.location.pathname === "/dashboard") {
+      window.history.replaceState(null, "", "/login");
+    }
+  }, [state.status]);
   if (state.status === "checking") {
     return <main className="flex min-h-screen items-center justify-center bg-[color:var(--canvas)]" role="status">Restoring your session…</main>;
   }

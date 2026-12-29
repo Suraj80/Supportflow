@@ -13,11 +13,22 @@ const python = path.join(
   process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
 );
 
+test("public landing page links to sign in and registration", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Helpful answers from the knowledge you trust." })).toBeVisible();
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
+  await page.goto("/");
+  await page.getByRole("link", { name: /Create a workspace/ }).click();
+  await expect(page).toHaveURL(/\/login\?mode=register$/);
+  await expect(page.getByRole("heading", { name: "Create your workspace" })).toBeVisible();
+});
 test("auth forms fit common desktop and mobile viewports", async ({ browser }) => {
   for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 700 }]) {
     const page = await browser.newPage({ viewport });
     try {
-      await page.goto("/");
+      await page.goto("/login");
       await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
       for (const mode of ["login", "register"]) {
         if (mode === "register") {
@@ -42,7 +53,7 @@ test("create a workspace, restore the session, then sign out", async ({ page, co
   const email = "e2e-" + randomUUID().replaceAll("-", "") + "@example.com";
   const password = "a-long-local-test-password";
   try {
-    await page.goto("/");
+    await page.goto("/login");
     await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
     await page.getByRole("button", { name: "Create workspace", pressed: false }).click();
     await page.getByLabel("Organization name").fill("North Star Test Store");
@@ -79,6 +90,7 @@ test("create a workspace, restore the session, then sign out", async ({ page, co
   } finally {
     await runFile(python, [path.join(backend, "tests/e2e/cleanup_account.py"), email], {
       cwd: backend,
+      env: { ...process.env, PYTHONPATH: backend },
     });
   }
 });

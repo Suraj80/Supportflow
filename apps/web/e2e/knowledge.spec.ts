@@ -20,10 +20,11 @@ test("admin uploads a policy and customer sees a cited answer", async ({ page })
     });
     expect(registered.status()).toBe(201);
     const { organization_id: organizationId } = await registered.json() as { organization_id: string };
-    await page.goto("/");
+    await page.goto("/login");
     await page.getByLabel("Email address").fill(email);
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
+    await page.getByRole("button", { name: "Knowledge documents" }).click();
     await expect(page.getByRole("heading", { name: "Knowledge documents" })).toBeVisible();
     await page.getByLabel("Policy document").setInputFiles({
       name: "returns.md", mimeType: "text/markdown",
@@ -39,6 +40,7 @@ test("admin uploads a policy and customer sees a cited answer", async ({ page })
   } finally {
     await runFile(python, [path.join(backend, "tests/e2e/cleanup_account.py"), email], {
       cwd: backend,
+      env: { ...process.env, PYTHONPATH: backend },
     });
   }
 });

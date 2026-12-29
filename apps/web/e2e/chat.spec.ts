@@ -47,6 +47,7 @@ test("customer chat streams and survives a mobile reload", async ({ page }) => {
   } finally {
     await runFile(python, [path.join(backend, "tests/e2e/cleanup_account.py"), email], {
       cwd: backend,
+      env: { ...process.env, PYTHONPATH: backend },
     });
   }
 });
