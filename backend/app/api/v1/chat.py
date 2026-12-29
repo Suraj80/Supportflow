@@ -10,7 +10,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text, tuple_
 
 from app.core.config import get_settings
-from app.db.models import ChatEvent, ChatRun, ChatSession, Conversation, Message, Organization
+from app.db.models import (
+    ChatEvent,
+    ChatRun,
+    ChatSession,
+    Conversation,
+    Message,
+    Organization,
+    Ticket,
+)
 from app.db.session import SessionFactory
 from app.modules.auth.service import set_tenant
 from app.modules.chat.service import (
@@ -23,6 +31,7 @@ from app.modules.chat.service import (
     parse_slug,
     token_hash,
 )
+from app.modules.handoff.service import handoff, schedule_summary
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 AuthHeader = Annotated[str | None, Header(alias="Authorization")]
@@ -50,7 +59,12 @@ class SendRequest(BaseModel):
 
 class SendResponse(BaseModel):
     message_id: uuid.UUID
-    run_id: uuid.UUID
+    run_id: uuid.UUID | None
+
+
+class HandoffResponse(BaseModel):
+    ticket_id: uuid.UUID
+    owner_state: str
 
 
 class MessageResponse(BaseModel):
@@ -63,6 +77,7 @@ class MessageResponse(BaseModel):
 
 class HistoryResponse(BaseModel):
     messages: list[MessageResponse]
+    owner_state: str
     active_run_id: uuid.UUID | None
     next_before: uuid.UUID | None
     latest_error: str | None
@@ -92,7 +107,10 @@ async def create_session(body: SessionRequest, request: Request) -> SessionRespo
         )
         name = organization.name
     return SessionResponse(
-        token=token, session_id=session_id, organization_name=name, expires_at=expires_at
+        token=token,
+        session_id=session_id,
+        organization_name=name,
+        expires_at=expires_at,
     )
 
 
@@ -123,7 +141,7 @@ async def history(
     guest = await authenticate(authorization)
     async with SessionFactory() as session, session.begin():
         await set_tenant(session, guest.organization_id)
-        await owned_conversation(session, guest, conversation_id)
+        conversation = await owned_conversation(session, guest, conversation_id)
         query = select(Message).where(
             Message.organization_id == guest.organization_id,
             Message.conversation_id == conversation_id,
@@ -190,13 +208,16 @@ async def history(
                 MessageResponse.model_validate(row, from_attributes=True) for row in reversed(rows)
             ],
             active_run_id=active,
+            owner_state=conversation.owner_state,
             next_before=rows[-1].id if has_more and rows else None,
             latest_error=latest_error,
         )
 
 
 @router.post(
-    "/conversations/{conversation_id}/messages", response_model=SendResponse, status_code=202
+    "/conversations/{conversation_id}/messages",
+    response_model=SendResponse,
+    status_code=202,
 )
 async def send(
     conversation_id: uuid.UUID,
@@ -211,7 +232,7 @@ async def send(
     await limit(f"chat:org:{guest.organization_id}:messages", 500, 3600)
     async with SessionFactory() as session, session.begin():
         await set_tenant(session, guest.organization_id)
-        await owned_conversation(session, guest, conversation_id, lock=True)
+        conversation = await owned_conversation(session, guest, conversation_id, lock=True)
         lock_key = int.from_bytes(guest.organization_id.bytes[:8], "big", signed=True)
         await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
         existing = await session.scalar(
@@ -228,28 +249,37 @@ async def send(
                 select(ChatRun.id).where(ChatRun.customer_message_id == existing.id)
             )
             return SendResponse(message_id=existing.id, run_id=run_id)
-        active_count = await session.scalar(
-            select(func.count())
-            .select_from(ChatRun)
-            .where(
-                ChatRun.organization_id == guest.organization_id,
-                ChatRun.status.in_(["queued", "running"]),
+        if conversation.owner_state == "resolved":
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "This conversation is resolved; start a new chat",
             )
-        )
-        if active_count >= 3:
-            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Chat is busy; try again soon")
-        active_in_conversation = await session.scalar(
-            select(ChatRun.id)
-            .where(
-                ChatRun.organization_id == guest.organization_id,
-                ChatRun.conversation_id == conversation_id,
-                ChatRun.status.in_(["queued", "running"]),
+        run_id: uuid.UUID | None = None
+        if conversation.owner_state == "ai":
+            active_count = await session.scalar(
+                select(func.count())
+                .select_from(ChatRun)
+                .where(
+                    ChatRun.organization_id == guest.organization_id,
+                    ChatRun.status.in_(["queued", "running"]),
+                )
             )
-            .limit(1)
-        )
-        if active_in_conversation is not None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Wait for the current reply")
-        message_id, run_id = uuid.uuid4(), uuid.uuid4()
+            if active_count >= 3:
+                raise HTTPException(
+                    status.HTTP_429_TOO_MANY_REQUESTS, "Chat is busy; try again soon"
+                )
+            active_in_conversation = await session.scalar(
+                select(ChatRun.id)
+                .where(
+                    ChatRun.organization_id == guest.organization_id,
+                    ChatRun.conversation_id == conversation_id,
+                    ChatRun.status.in_(["queued", "running"]),
+                )
+                .limit(1)
+            )
+            if active_in_conversation is not None:
+                raise HTTPException(status.HTTP_409_CONFLICT, "Wait for the current reply")
+        message_id = uuid.uuid4()
         session.add(
             Message(
                 id=message_id,
@@ -261,18 +291,51 @@ async def send(
             )
         )
         await session.flush()
-        session.add(
-            ChatRun(
-                id=run_id,
-                organization_id=guest.organization_id,
-                conversation_id=conversation_id,
-                customer_message_id=message_id,
-                queue_name=get_settings().chat_queue,
-                status="queued",
+        if conversation.owner_state == "ai":
+            run_id = uuid.uuid4()
+            session.add(
+                ChatRun(
+                    id=run_id,
+                    organization_id=guest.organization_id,
+                    conversation_id=conversation_id,
+                    customer_message_id=message_id,
+                    queue_name=get_settings().chat_queue,
+                    status="queued",
+                )
             )
-        )
-    await notify_worker()
+        else:
+            ticket = await session.scalar(
+                select(Ticket).where(
+                    Ticket.organization_id == guest.organization_id,
+                    Ticket.conversation_id == conversation_id,
+                )
+            )
+            if ticket is not None:
+                ticket.updated_at = datetime.now(UTC)
+    if run_id is not None:
+        await notify_worker()
     return SendResponse(message_id=message_id, run_id=run_id)
+
+
+@router.post("/conversations/{conversation_id}/handoff", response_model=HandoffResponse)
+async def request_handoff(
+    conversation_id: uuid.UUID,
+    authorization: AuthHeader = None,
+) -> HandoffResponse:
+    guest = await authenticate(authorization)
+    await limit(f"chat:session:{guest.session_id}:handoff", 5, 3600)
+    async with SessionFactory() as session, session.begin():
+        await set_tenant(session, guest.organization_id)
+        conversation = await owned_conversation(session, guest, conversation_id, lock=True)
+        if conversation.owner_state == "resolved":
+            raise HTTPException(status.HTTP_409_CONFLICT, "Conversation is resolved")
+        ticket = await handoff(session, conversation, "customer_request")
+        ticket_id = ticket.id
+    schedule_summary(guest.organization_id, ticket_id)
+    return HandoffResponse(
+        ticket_id=ticket_id,
+        owner_state="pending_human" if conversation.owner_state == "pending_human" else "human",
+    )
 
 
 @router.get("/conversations/{conversation_id}/events")
@@ -326,10 +389,10 @@ async def events(
                 cursor = event_id
                 data = json.dumps({"run_id": str(run_id), "content": content})
                 yield f"id: {event_id}\nevent: {event_type}\ndata: {data}\n\n"
-                if event_type in {"done", "error"}:
+                if event_type in {"done", "error", "cancelled"}:
                     return
             if not events_to_send:
-                if run_status in {"done", "error"}:
+                if run_status in {"done", "error", "cancelled"}:
                     return
                 idle += 1
                 if idle >= 25:

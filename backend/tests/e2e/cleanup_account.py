@@ -11,7 +11,9 @@ from app.core.config import get_settings
 
 
 async def cleanup(email: str) -> None:
-    if not re.fullmatch(r"(?:e2e|chat-e2e|knowledge-e2e)-[a-f0-9]{32}@example\.com", email):
+    if not re.fullmatch(
+        r"(?:e2e|chat-e2e|knowledge-e2e|handoff-e2e)-[a-f0-9]{32}@example\.com", email
+    ):
         raise ValueError("Only generated e2e accounts can be cleaned up")
     engine = create_async_engine(get_settings().database_url)
     try:

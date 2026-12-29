@@ -2,7 +2,7 @@
 
 SupportFlow v2 is a proposed multi-tenant AI support system for e-commerce merchants. A single tool-using agent answers policy questions from merchant documents with citations, looks up authenticated customers' orders, and can request refunds. A refund is never executed by the model: it pauses for a human reviewer, then resumes through an idempotent workflow that must execute the side effect exactly once.
 
-This repository contains a FastAPI API with organization registration, login, refresh-token rotation, tenant-scoped guest chat, document ingestion and retrieval, PostgreSQL RLS, and integration tests. The React/Vite app has registration, sign-in, session restoration, a protected workspace with knowledge document management, and a hosted customer chat page. Agent tools and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
+This repository contains a FastAPI API with organization registration, login, refresh-token rotation, tenant-scoped guest chat, document ingestion and retrieval, human handoff, PostgreSQL RLS, and integration tests. The React/Vite app has registration, sign-in, session restoration, a protected workspace with knowledge document management and a staff inbox, and a hosted customer chat page. Agent tools and refund approvals are still planned. The PRD describes a development blueprint; its performance, quality, availability, and recovery figures are targets to measure and report, not guarantees.
 
 ## Product goals
 
@@ -56,7 +56,7 @@ Refund requests create a pending approval and interrupt the LangGraph run. Revie
 ## Repository layout
 
 ```text
-apps/web/                 React identity UI; customer chat and inbox planned
+apps/web/                 React identity UI, customer chat, and staff inbox
 backend/app/api/v1/        Versioned HTTP and SSE routes
 backend/app/core/          Settings, auth dependencies, tenant context, limits
 backend/app/db/            Database setup and shared persistence helpers
@@ -166,6 +166,12 @@ The API starts an embedded indexing worker by default. To run it separately, set
 To check behavior manually, upload a short policy with a unique fact, wait for **ready**, ask about that fact in customer chat, and check the answer and displayed filename/page or section. Ask an unrelated question and check for a refusal. Upload different policies in two workspaces and confirm each chat cites only its own documents. Delete a policy and check that it no longer contributes to new answers. Historical chat keeps its citation label even if the source is removed later.
 
 For a repeatable quality check, upload `evals/knowledge_sample.md` to a test workspace and wait for **ready**. From `backend`, run `.\.venv\Scripts\python.exe scripts\evaluate_knowledge.py <organization UUID>`. It prints per-question retrieval, answers, citations, recall@5, MRR, citation accuracy, and refusal accuracy for `evals/knowledge_cases.json`. The six-case sample is a smoke baseline, not a production quality claim; expand it with representative merchant policies before tuning thresholds.
+
+### Try human handoff
+
+Apply the latest migration with `.\scripts\bootstrap-db.ps1` and restart the API. In customer chat, choose **Talk to a person**. The customer can keep messaging while waiting. Sign in as an organization admin or reviewer, open **Inbox**, claim the ticket, reply, then resolve it. The customer sees the staff reply in the same chat and can start a new AI chat after resolution. An assignee or admin can release a claim back to the queue.
+
+The chat worker also hands off after two consecutive unsupported document answers or model failures. A supported reply resets the count. Handoff cancels a queued or running AI reply; the browser removes partial AI text and the server does not save a partial assistant message. New staff and customer messages refresh by polling. Ticket summaries use the configured chat provider when available, with recent messages as a fallback. Email notifications, order and refund tools, and additional ticket statuses are not part of this release.
 
 ### Try the identity API
 

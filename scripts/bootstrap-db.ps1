@@ -10,7 +10,7 @@ Push-Location (Join-Path $repoRoot "backend")
 try {
     & $python -m app.db.bootstrap
     if ($LASTEXITCODE -ne 0) { throw "Database role bootstrap failed." }
-    & (Join-Path $repoRoot "backend/.venv/Scripts/alembic.exe") upgrade head
+    & $python -m alembic upgrade head
     if ($LASTEXITCODE -ne 0) { throw "Database migration failed." }
 } finally {
     Pop-Location

@@ -9,7 +9,7 @@ export type ChatSession = {
 
 export type ChatMessage = {
   id: string;
-  role: "customer" | "assistant";
+  role: "customer" | "assistant" | "human";
   content: string;
   citations?: Citation[];
   created_at: string;
@@ -26,6 +26,7 @@ export type Citation = {
 
 export type ChatHistory = {
   messages: ChatMessage[];
+  owner_state: "ai" | "pending_human" | "human" | "resolved";
   active_run_id: string | null;
   next_before: string | null;
   latest_error?: string | null;
@@ -54,12 +55,16 @@ export const createConversation = (token: string) =>
 export const getHistory = (token: string, conversationId: string) =>
   request<ChatHistory>(`/conversations/${conversationId}/messages`, token);
 export const sendMessage = (token: string, conversationId: string, content: string, clientMessageId: string) =>
-  request<{ message_id: string; run_id: string }>(`/conversations/${conversationId}/messages`, token, {
+  request<{ message_id: string; run_id: string | null }>(`/conversations/${conversationId}/messages`, token, {
     content,
     client_message_id: clientMessageId,
   });
+export const requestHandoff = (token: string, conversationId: string) =>
+  request<{ ticket_id: string; owner_state: "pending_human" | "human" }>(
+    `/conversations/${conversationId}/handoff`, token, {},
+  );
 
-export type StreamEvent = { id: number; type: "delta" | "done" | "error"; content: string };
+export type StreamEvent = { id: number; type: "delta" | "done" | "error" | "cancelled"; content: string };
 
 export async function streamEvents(
   token: string,
@@ -92,13 +97,13 @@ export async function streamEvents(
           buffer = buffer.slice(boundary + 2);
           boundary = buffer.indexOf("\n\n");
           const id = Number(block.match(/^id: (\d+)$/m)?.[1]);
-          const type = block.match(/^event: (delta|done|error)$/m)?.[1] as StreamEvent["type"] | undefined;
+          const type = block.match(/^event: (delta|done|error|cancelled)$/m)?.[1] as StreamEvent["type"] | undefined;
           const data = block.match(/^data: (.*)$/m)?.[1];
           if (!id || !type || !data || id <= cursor) continue;
           const parsed = JSON.parse(data) as { content: string };
           cursor = id;
           onEvent({ id, type, content: parsed.content });
-          if (type === "done" || type === "error") {
+          if (type === "done" || type === "error" || type === "cancelled") {
             await reader.cancel();
             return;
           }

@@ -5,6 +5,7 @@ import {
   createConversation,
   createSession,
   getHistory,
+  requestHandoff,
   sendMessage,
   streamEvents,
 } from "./chatApi";
@@ -23,6 +24,8 @@ export default function ChatPage() {
   const [partial, setPartial] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
+  const [ownerState, setOwnerState] = useState<"ai" | "pending_human" | "human" | "resolved">("ai");
+  const [handoffBusy, setHandoffBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const retryRef = useRef<{ content: string; id: string } | null>(null);
   const initializationRef = useRef<Promise<StoredChat | null> | null>(null);
@@ -64,6 +67,7 @@ export default function ChatPage() {
         if (cancelled) return;
         setChat(stored);
         setMessages(history.messages);
+        setOwnerState(history.owner_state || "ai");
         setError(history.latest_error || null);
         setLoading(false);
         if (history.active_run_id) void follow(stored, history.active_run_id, controller);
@@ -81,6 +85,19 @@ export default function ChatPage() {
     };
   }, [storageKey, slug]);
 
+  useEffect(() => {
+    if (!chat || ownerState === "ai" || expired) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const history = await getHistory(chat.session.token, chat.conversationId);
+        if (active) { setMessages(history.messages); setOwnerState(history.owner_state); }
+      } catch { /* A later poll can recover from a transient failure. */ }
+    };
+    const timer = window.setInterval(() => void refresh(), 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [chat, ownerState, expired]);
+
   async function follow(stored: StoredChat, runId: string, controller: AbortController) {
     setStreaming(true);
     setPartial("");
@@ -88,10 +105,12 @@ export default function ChatPage() {
       await streamEvents(stored.session.token, stored.conversationId, runId, (event) => {
         if (event.type === "delta") setPartial((current) => current + event.content);
         if (event.type === "error") setError(event.content);
+        if (event.type === "cancelled") setPartial("");
       }, controller.signal);
       if (!controller.signal.aborted) {
         const history = await getHistory(stored.session.token, stored.conversationId);
         setMessages(history.messages);
+        setOwnerState(history.owner_state || "ai");
         setPartial("");
       }
     } catch (cause) {
@@ -119,7 +138,13 @@ export default function ChatPage() {
       retryRef.current = null;
       const controller = new AbortController();
       abortRef.current = controller;
-      await follow(chat, result.run_id, controller);
+      if (result.run_id) await follow(chat, result.run_id, controller);
+      else {
+        const history = await getHistory(chat.session.token, chat.conversationId);
+        setMessages(history.messages);
+        setOwnerState(history.owner_state);
+        setStreaming(false);
+      }
     } catch (cause) {
       retryRef.current = { content, id: clientId };
       setDraft(content);
@@ -130,6 +155,25 @@ export default function ChatPage() {
     }
   }
 
+  async function askForPerson() {
+    if (!chat || handoffBusy || ownerState !== "ai") return;
+    setHandoffBusy(true);
+    setError(null);
+    try {
+      await requestHandoff(chat.session.token, chat.conversationId);
+      abortRef.current?.abort();
+      setPartial("");
+      setStreaming(false);
+      const history = await getHistory(chat.session.token, chat.conversationId);
+      setMessages(history.messages);
+      setOwnerState(history.owner_state);
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.status === 401
+        ? "This chat session expired. Start a new chat."
+        : "Could not request a person. Please try again.");
+    } finally { setHandoffBusy(false); }
+  }
+
   async function startFresh() {
     sessionStorage.removeItem(storageKey);
     initializationRef.current = null;
@@ -137,6 +181,7 @@ export default function ChatPage() {
     setLoading(true);
     setMessages([]);
     setPartial("");
+    setOwnerState("ai");
     try {
       const session = await createSession(slug);
       const conversation = await createConversation(session.token);
@@ -170,7 +215,7 @@ export default function ChatPage() {
           <div className="space-y-4">
             {messages.map((message) => (
               <article key={message.id} className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap ${message.role === "customer" ? "ml-auto bg-teal-800 text-white" : "bg-white text-slate-800 shadow-sm"}`}>
-                <span className="sr-only">{message.role === "customer" ? "You" : "Assistant"}: </span>{message.content}
+                <span className="sr-only">{message.role === "customer" ? "You" : message.role === "human" ? "Staff" : "Assistant"}: </span>{message.content}
                 {message.citations && message.citations.length > 0 && (
                   <div className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-600">
                     <p className="font-semibold">Sources</p>
@@ -192,9 +237,10 @@ export default function ChatPage() {
         </div>
         <div className="shrink-0 border-t border-slate-200 bg-white px-5 py-4">
           {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
-          {expired ? (
+          {ownerState !== "ai" && !expired && <p className="mb-3 text-sm font-medium text-teal-800">{ownerState === "pending_human" ? "A person has been requested. You can keep sending messages while you wait." : ownerState === "human" ? "A team member is handling this conversation." : "This conversation is resolved. Start a new chat for another question."}</p>}
+          {expired || ownerState === "resolved" ? (
             <div className="flex items-center justify-between gap-3">
-              <p className="text-sm text-slate-700">This chat session expired.</p>
+              <p className="text-sm text-slate-700">{expired ? "This chat session expired." : "This conversation is closed."}</p>
               <button type="button" onClick={() => void startFresh()} className="rounded-xl bg-teal-800 px-4 py-2 text-sm font-semibold text-white">Start a new chat</button>
             </div>
           ) : (
@@ -204,6 +250,7 @@ export default function ChatPage() {
               <button type="submit" disabled={loading || streaming || !draft.trim()} className="rounded-xl bg-teal-800 px-5 py-2 text-sm font-semibold text-white disabled:opacity-50">Send</button>
             </form>
           )}
+          {!expired && ownerState === "ai" && chat && <button type="button" onClick={() => void askForPerson()} disabled={handoffBusy} className="mx-auto mt-3 block text-xs font-semibold text-teal-800 hover:underline disabled:opacity-50">{handoffBusy ? "Requesting a person…" : "Talk to a person"}</button>}
           <p role="status" className="mx-auto mt-2 max-w-3xl text-xs text-slate-500">{streaming ? "Assistant is replying…" : "Replies may take a moment."}</p>
         </div>
       </section>
